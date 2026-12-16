@@ -1,0 +1,15 @@
+{
+  "nombre": "PuntoDesk",
+  "descripcion": "Soporte remoto de Desarrollando",
+  "empresa": "Desarrollando",
+  "id_paquete": "com.desarrollando.puntodesk",
+  "_servidor": "Vacío = servidores públicos de RustDesk, solo para pruebas. Para vender: pon tu dominio en servidor, la clave pública en clave y https://tu-dominio en api.",
+  "servidor": "",
+  "clave": "",
+  "api": "",
+  "color": "#1A1A2E",
+  "color_acento": "#F97316",
+  "icono": "icono.png",
+  "icono_monocromo": "icono-mono.png",
+  "logo": "logo.png"
+}

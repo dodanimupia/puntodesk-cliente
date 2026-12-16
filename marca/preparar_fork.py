@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""
+Prepara los flujos de GitHub Actions del fork. Se corre UNA vez (y otra vez
+si cambias el nombre de la app o actualizas el fork desde RustDesk), desde la
+raíz del fork:
+
+    python3 marca/preparar_fork.py
+    git add -A && git commit -m "Marca propia" && git push
+
+Hace esto:
+  1. Agrega el paso "Aplicar marca propia" justo después de descargar el
+     código en cada compilación (así la marca se aplica en los servidores
+     de GitHub, incluido el submódulo hbb_common).
+  2. Cambia las rutas RustDesk.app por TuMarca.app en la compilación de Mac.
+  3. Nombra los instaladores con tu marca (puntodesk-1.5.5-x86_64.exe, etc.).
+  4. Compila solo Windows, Mac y Android. Apaga Linux, iPhone (necesita
+     cuenta de Apple), la versión vieja de 32 bits y las pruebas internas de
+     RustDesk, que no hacen falta para sacar instaladores.
+  5. Salta la firma con el servicio privado de RustDesk (que tu fork no
+     tiene). Si algún día pones tu propio servicio, crea el secreto
+     SIGN_BASE_URL en GitHub y se usará ese.
+  6. Quita la compilación automática de cada noche (solo correrá cuando tú
+     la lances) y da permiso para publicar los instaladores en Releases.
+  7. Borra los flujos de pruebas de RustDesk que se disparan con cada cambio.
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+RAIZ = Path.cwd()
+FLUJOS = RAIZ / ".github/workflows"
+FLUJO = FLUJOS / "flutter-build.yml"
+NOCTURNO = FLUJOS / "flutter-nightly.yml"
+TITULO = "Aplicar marca propia"
+
+TRABAJOS_APAGADOS = [
+    "generate-sbom",
+    "build-for-windows-sciter",
+    "build-rustdesk-ios",
+    "publish-signed-update-metadata",
+    "publish_unsigned",
+    "build-rustdesk-linux",
+    "build-rustdesk-linux-riscv64",
+    "build-rustdesk-linux-sciter",
+    "build-appimage",
+    "build-flatpak",
+]
+PASOS_APAGADOS = [
+    "Run the Rust tests",
+    "Run the Dart tests",
+    "Test verified updates",
+    "Build msi",
+    "Build pre-built MSI template",
+    "Upload unsigned msi template",
+]
+FLUJOS_QUITAR = [
+    "ci.yml",
+    "flutter-ci.yml",
+    "flutter-tag.yml",
+    "fdroid.yml",
+    "clear-cache.yml",
+    "pr-evidence-check.yml",
+    "update-webpki-roots.yml",
+]
+
+
+def fallar(msg):
+    print(f"[preparar] ERROR: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def paso(indent):
+    i = " " * indent
+    return (
+        f"{i}- name: {TITULO}\n"
+        f"{i}  shell: bash\n"
+        f"{i}  run: |\n"
+        f'{i}    PY="$(command -v python3 || command -v python)"\n'
+        f'{i}    "$PY" -m pip install --quiet pillow || "$PY" -m pip install --quiet --break-system-packages pillow\n'
+        f'{i}    "$PY" marca/aplicar_marca.py\n'
+        "\n"
+    )
+
+
+def insertar_pasos(texto):
+    """Inserta el paso después de cada checkout del repo principal (con submodules: recursive)."""
+    lineas = texto.splitlines(keepends=True)
+    salida = []
+    i = 0
+    insertados = 0
+    while i < len(lineas):
+        linea = lineas[i]
+        m = re.match(r"^(\s*)- (?:name: .*|uses: actions/checkout@.*)$", linea.rstrip("\n"))
+        if not m:
+            salida.append(linea)
+            i += 1
+            continue
+        indent = len(m.group(1))
+        fin = i + 1
+        while fin < len(lineas):
+            l = lineas[fin]
+            if l.strip() == "":
+                fin += 1
+                continue
+            sangria = len(l) - len(l.lstrip(" "))
+            if sangria <= indent:
+                break
+            fin += 1
+        bloque = "".join(lineas[i:fin])
+        salida.append(bloque)
+        es_checkout_principal = "actions/checkout@" in bloque and "submodules: recursive" in bloque and "repository:" not in bloque
+        siguiente = lineas[fin] if fin < len(lineas) else ""
+        if es_checkout_principal and TITULO not in siguiente:
+            if not bloque.endswith("\n\n"):
+                salida.append("\n")
+            salida.append(paso(indent))
+            insertados += 1
+        i = fin
+    return "".join(salida), insertados
+
+
+def apagar_trabajo(texto, trabajo):
+    """Pone `if: false` a un trabajo (job) completo."""
+    lineas = texto.splitlines(keepends=True)
+    try:
+        i = next(k for k, l in enumerate(lineas) if l.rstrip("\n") == f"  {trabajo}:")
+    except StopIteration:
+        print(f"[preparar] aviso: no existe el trabajo {trabajo} (RustDesk lo quitó); sigo.")
+        return texto
+    k = i + 1
+    while k < len(lineas) and not re.match(r"^    steps:|^    uses:|^  \S", lineas[k]):
+        if re.match(r"^    if: ", lineas[k]):
+            lineas[k] = "    if: false\n"
+            return "".join(lineas)
+        k += 1
+    lineas.insert(i + 1, "    if: false\n")
+    return "".join(lineas)
+
+
+def apagar_paso(texto, nombre):
+    """Pone `if: false` a cada paso con ese nombre."""
+    lineas = texto.splitlines(keepends=True)
+    encontrados = 0
+    k = 0
+    while k < len(lineas):
+        if lineas[k].rstrip("\n") != f"      - name: {nombre}":
+            k += 1
+            continue
+        encontrados += 1
+        j = k + 1
+        hecho = False
+        while j < len(lineas) and not re.match(r"^      - |^    \S|^  \S", lineas[j]):
+            if re.match(r"^        if: ", lineas[j]):
+                lineas[j] = "        if: false\n"
+                hecho = True
+                break
+            j += 1
+        if not hecho:
+            lineas.insert(k + 1, "        if: false\n")
+        k += 1
+    if encontrados == 0:
+        print(f"[preparar] aviso: no encontré el paso «{nombre}»; sigo.")
+    return "".join(lineas)
+
+
+def main():
+    marca = json.loads((RAIZ / "marca/marca.json").read_text(encoding="utf-8"))
+    nombre = marca["nombre"]
+    archivo = nombre.lower()
+    if not FLUJO.exists():
+        fallar("Corre esto desde la raíz del fork (no encuentro .github/workflows/flutter-build.yml).")
+
+    texto = FLUJO.read_text(encoding="utf-8")
+    if TITULO in texto:
+        print("[preparar] Los pasos de marca ya estaban; solo actualizo lo demás.")
+        insertados = 0
+    else:
+        texto, insertados = insertar_pasos(texto)
+        if insertados == 0:
+            fallar("No encontré los pasos de checkout. RustDesk cambió el flujo; revisa el script.")
+
+    # Rutas de la app de Mac (el .app se llama como tu marca). Funciona también si cambias de nombre.
+    texto = re.sub(r'(Products/Release/|--icon "|--hide-extension ")[A-Za-z0-9-]+\.app', lambda m: f"{m.group(1)}{nombre}.app", texto)
+    texto = re.sub(r"(\.app/Contents/MacOS/)[A-Za-z0-9-]+ ", lambda m: f"{m.group(1)}{nombre} ", texto)
+    # Nombres de los instaladores
+    texto = re.sub(r"\b[a-z0-9]+-\$\{\{ env\.VERSION \}\}", f"{archivo}-${{{{ env.VERSION }}}}", texto)
+    texto = re.sub(r"\b[a-z0-9]+-\$\{VERSION\}", f"{archivo}-${{VERSION}}", texto)
+    texto = re.sub(r"\./SignOutput/[a-z0-9]+-\*", f"./SignOutput/{archivo}-*", texto)
+    texto = re.sub(r"\b[a-z0-9]+\*-\$\{\{ matrix\.job\.arch \}\}\.dmg", f"{archivo}*-${{{{ matrix.job.arch }}}}.dmg", texto)
+    # Sin el secreto SIGN_BASE_URL, la firma de RustDesk falla; '-2' la salta.
+    texto = texto.replace('SIGN_BASE_URL: "${{ secrets.SIGN_BASE_URL }}"', "SIGN_BASE_URL: \"${{ secrets.SIGN_BASE_URL || '-2' }}\"")
+    for t in TRABAJOS_APAGADOS:
+        texto = apagar_trabajo(texto, t)
+    for p in PASOS_APAGADOS:
+        texto = apagar_paso(texto, p)
+    FLUJO.write_text(texto, encoding="utf-8")
+    print(f"[preparar] {FLUJO.relative_to(RAIZ)}: {insertados} paso(s) de marca, {nombre}.app, "
+          f"instaladores {archivo}-*, solo Windows/Mac/Android")
+
+    if NOCTURNO.exists():
+        n = NOCTURNO.read_text(encoding="utf-8")
+        n = re.sub(r"\n  schedule:\n(    .*\n)+", "\n", n)
+        if "permissions:" not in n:
+            n = n.replace("  run-flutter-nightly-build:\n", "  run-flutter-nightly-build:\n    permissions:\n      contents: write\n", 1)
+        NOCTURNO.write_text(n, encoding="utf-8")
+        print(f"[preparar] {NOCTURNO.relative_to(RAIZ)}: sin compilación automática, con permiso para publicar")
+
+    for f in FLUJOS_QUITAR:
+        if (FLUJOS / f).exists():
+            (FLUJOS / f).unlink()
+            print(f"[preparar] quitado .github/workflows/{f}")
+
+    print("\nAhora:  git add -A && git commit -m \"Marca propia\" && git push")
+
+
+if __name__ == "__main__":
+    main()
