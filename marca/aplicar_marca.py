@@ -142,10 +142,10 @@ def aplicar_textos(c):
     print("Windows")
     # Datos del archivo .exe (Propiedades > Detalles y el aviso de Windows): app y empaquetador del instalador
     for toml in ("Cargo.toml", "libs/portable/Cargo.toml"):
-        reemplazar(toml, r'(?m)^LegalCopyright = ".*"$', f'LegalCopyright = "{copyright_}"')
-        reemplazar(toml, r'(?m)^ProductName = ".*"$', f'ProductName = "{nombre}"')
-        reemplazar(toml, r'(?m)^FileDescription = ".*"$', f'FileDescription = "{c["descripcion"]}"')
-    reemplazar("libs/portable/Cargo.toml", r'(?m)^description = ".*"$', f'description = "{c["descripcion"]}"')
+        reemplazar(toml, r'(?m)^LegalCopyright = "[^"\r\n]*"', f'LegalCopyright = "{copyright_}"')
+        reemplazar(toml, r'(?m)^ProductName = "[^"\r\n]*"', f'ProductName = "{nombre}"')
+        reemplazar(toml, r'(?m)^FileDescription = "[^"\r\n]*"', f'FileDescription = "{c["descripcion"]}"')
+    reemplazar("libs/portable/Cargo.toml", r'(?m)^description = "[^"\r\n]*"', f'description = "{c["descripcion"]}"')
     rc = "flutter/windows/runner/Runner.rc"
     reemplazar(rc, r'VALUE "CompanyName", "[^"]*"', f'VALUE "CompanyName", "{c["empresa"]}"')
     reemplazar(rc, r'VALUE "FileDescription", "[^"]*"', f'VALUE "FileDescription", "{c["descripcion"]}"')
@@ -154,9 +154,9 @@ def aplicar_textos(c):
 
     print("Mac")
     xc = "flutter/macos/Runner/Configs/AppInfo.xcconfig"
-    reemplazar(xc, r"PRODUCT_NAME = .*", f"PRODUCT_NAME = {nombre}")
-    reemplazar(xc, r"PRODUCT_BUNDLE_IDENTIFIER = .*", f"PRODUCT_BUNDLE_IDENTIFIER = {c['id_paquete']}")
-    reemplazar(xc, r"PRODUCT_COPYRIGHT = .*", f"PRODUCT_COPYRIGHT = {copyright_}")
+    reemplazar(xc, r"PRODUCT_NAME = [^\r\n]*", f"PRODUCT_NAME = {nombre}")
+    reemplazar(xc, r"PRODUCT_BUNDLE_IDENTIFIER = [^\r\n]*", f"PRODUCT_BUNDLE_IDENTIFIER = {c['id_paquete']}")
+    reemplazar(xc, r"PRODUCT_COPYRIGHT = [^\r\n]*", f"PRODUCT_COPYRIGHT = {copyright_}")
     reemplazar("flutter/macos/Runner/Info.plist", r"<string>rustdesk</string>", f"<string>{c['esquema']}</string>",
                aplicado=f"<string>{c['esquema']}</string>")
     # build.py busca la app como RustDesk.app; ahora se llama como tu marca
