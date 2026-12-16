@@ -308,6 +308,64 @@ def aplicar_iconos(c):
         logo.thumbnail((600, 120), Image.LANCZOS)  # se muestra a máx. 300x60 (doble para pantallas retina)
         logo.save(RAIZ / "flutter/assets/logo.png", "PNG")
         print("  ✓ flutter/assets/logo.png (logo en la ventana principal)")
+    # La app usa logo_light.png con tema claro y logo_dark.png con tema oscuro, si existen.
+    for clave, destino in (("logo_claro", "logo_light.png"), ("logo_oscuro", "logo_dark.png")):
+        variante = cargar_imagen(c.get(clave, ""), 60) if c.get(clave) else None
+        if variante is not None:
+            variante.thumbnail((600, 120), Image.LANCZOS)
+            variante.save(RAIZ / "flutter/assets" / destino, "PNG")
+            print(f"  ✓ flutter/assets/{destino}")
+
+
+def ajustar(ruta_rel, viejo, nuevo, minimo=1):
+    """Cambio de diseño. Si RustDesk cambió ese código, avisa y sigue: el diseño no debe frenar la compilación."""
+    ruta = RAIZ / ruta_rel
+    with ruta.open(encoding="utf-8", newline="") as f:
+        texto = f.read()
+    if "\r\n" in texto:  # copia de Windows
+        viejo, nuevo = viejo.replace("\n", "\r\n"), nuevo.replace("\n", "\r\n")
+    n = texto.count(nuevo) if viejo not in texto else texto.count(viejo)
+    if viejo not in texto:
+        estado = "ya estaba" if nuevo in texto else "AVISO: no lo encontré"
+        print(f"  · {ruta_rel}: {estado} ({viejo.strip()[:50]})")
+        return
+    if n < minimo:
+        print(f"  · AVISO {ruta_rel}: esperaba {minimo} y hay {n} ({viejo.strip()[:50]})")
+    with ruta.open("w", encoding="utf-8", newline="") as f:
+        f.write(texto.replace(viejo, nuevo))
+    print(f"  ✓ {ruta_rel} ({n}) {viejo.strip()[:40]} → {nuevo.strip()[:40]}")
+
+
+def aplicar_diseno(c):
+    print("Diseño de la app")
+    tema = "flutter/lib/common.dart"
+    # Esquinas casi rectas en diálogos, botones, campos y menús
+    ajustar(tema, "borderRadius: BorderRadius.circular(18.0),", "borderRadius: BorderRadius.circular(6.0),", 4)
+    ajustar(tema, "borderRadius: BorderRadius.circular(8.0),", "borderRadius: BorderRadius.circular(4.0),", 4)
+    ajustar(tema, "BorderRadius.all(Radius.circular(8.0))", "BorderRadius.all(Radius.circular(4.0))", 2)
+    ajustar(tema, "BorderRadius.circular(8),", "BorderRadius.circular(4),", 2)
+    ajustar("flutter/lib/common/widgets/peer_card.dart", "final double _cardRadius = 16;", "final double _cardRadius = 6;")
+    ajustar("flutter/lib/common/widgets/peer_card.dart", "final double _tileRadius = 5;", "final double _tileRadius = 3;")
+    con = "flutter/lib/desktop/pages/connection_page.dart"
+    ajustar(con, "borderRadius: const BorderRadius.all(Radius.circular(13)),", "borderRadius: const BorderRadius.all(Radius.circular(6)),")
+    ajustar(con, "borderRadius: BorderRadius.circular(8),", "borderRadius: BorderRadius.circular(4),")
+    # El ID que vas a marcar, más grande
+    ajustar(con, "fontFamily: 'WorkSans',\n                            fontSize: 22,",
+            "fontFamily: 'WorkSans',\n                            fontSize: 30,")
+    inicio = "flutter/lib/desktop/pages/desktop_home_page.dart"
+    # Tu propio ID, un poco más discreto
+    ajustar(inicio, "style: TextStyle(\n                          fontSize: 22,\n                        ),",
+            "style: TextStyle(\n                          fontSize: 18,\n                        ),")
+    # Tarjeta de permisos: azul marino de la marca en vez del degradado rosado
+    ajustar(inicio, "Color.fromARGB(255, 226, 66, 188),", f"Color(0xFF{c['color'][1:].upper()}),")
+    ajustar(inicio, "Color.fromARGB(255, 244, 114, 124),", "Color(0xFF2B2B45),")
+    ajustar(inicio, "borderColor: Colors.white,\n                                      textSize: 20,\n                                      radius: 10,",
+            f"borderColor: Color(0xFF{c['color_acento'][1:].upper()}),\n                                      textSize: 20,\n                                      radius: 4,")
+    # Sin «Powered by RustDesk» en la pantalla de inicio (el crédito y la licencia siguen en Ajustes > Acerca de)
+    reemplazar("libs/hbb_common/src/config.rs",
+               r"pub static ref BUILTIN_SETTINGS: RwLock<HashMap<String, String>> = Default::default\(\);",
+               "pub static ref BUILTIN_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from([(\"hide-powered-by-me\".to_owned(), \"Y\".to_owned())]));",
+               aplicado='("hide-powered-by-me".to_owned(), "Y".to_owned())')
 
 
 def main():
@@ -325,6 +383,7 @@ def main():
     print(f"[marca] Aplicando {c['nombre']} ({c['id_paquete']}) con servidor {c['servidor'] or 'público de RustDesk'}\n")
     aplicar_textos(c)
     aplicar_iconos(c)
+    aplicar_diseno(c)
     print("\n[marca] Listo.")
 
 

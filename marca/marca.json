@@ -11,5 +11,7 @@
   "color_acento": "#F97316",
   "icono": "icono.png",
   "icono_monocromo": "icono-mono.png",
-  "logo": "logo.png"
+  "logo": "logo.png",
+  "logo_claro": "logo-claro.png",
+  "logo_oscuro": "logo-oscuro.png"
 }
