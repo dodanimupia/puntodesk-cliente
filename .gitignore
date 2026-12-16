@@ -61,3 +61,6 @@ flutter/web/
 # Local git worktrees
 .worktrees/
 flutter/*.sh
+
+# Íconos de la marca PuntoDesk
+!marca/*.png

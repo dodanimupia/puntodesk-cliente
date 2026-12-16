@@ -19,6 +19,7 @@ ya no encuentra lo que busca, el script se detiene y te dice cuál.
 Este archivo va en el fork público del cliente (licencia AGPL-3.0).
 """
 import json
+import os
 import re
 import sys
 from datetime import date
@@ -234,6 +235,9 @@ def aplicar_iconos(c):
     from PIL import Image
     icono = cargar_imagen(c.get("icono", "icono.png"), 512)
     if icono is None:
+        if os.environ.get("GITHUB_ACTIONS"):
+            fallar("No está marca/icono.png en el repositorio. RustDesk ignora los .png en .gitignore: "
+                   "corre preparar_fork.py (agrega la excepción) y vuelve a subir los íconos.")
         print("Íconos: no hay marca/icono.png; se quedan los de RustDesk (debes cambiarlos antes de vender).")
         return
     icono = cuadrar(icono)

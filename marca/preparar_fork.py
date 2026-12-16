@@ -24,6 +24,7 @@ Hace esto:
      agrega la opción «plataformas» al botón Run workflow para compilar
      todas o solo Windows, Mac o Android.
   7. Borra los flujos de pruebas de RustDesk que se disparan con cada cambio.
+  8. Hace que git suba los íconos de marca/ (RustDesk ignora todos los .png).
 """
 import json
 import re
@@ -260,6 +261,13 @@ def main():
                 fallar("No pude pasar «plataformas» desde flutter-nightly.yml.")
         NOCTURNO.write_text(n, encoding="utf-8")
         print(f"[preparar] {NOCTURNO.relative_to(RAIZ)}: sin compilación automática, con permiso para publicar")
+
+    # RustDesk ignora todos los .png; los íconos de la marca tienen que subirse.
+    ignorar = RAIZ / ".gitignore"
+    if ignorar.exists() and "!marca/*.png" not in ignorar.read_text(encoding="utf-8"):
+        with ignorar.open("a", encoding="utf-8") as f:
+            f.write("\n# Íconos de la marca PuntoDesk\n!marca/*.png\n")
+        print("[preparar] .gitignore: los íconos de marca/ ya se suben")
 
     for f in FLUJOS_QUITAR:
         if (FLUJOS / f).exists():
