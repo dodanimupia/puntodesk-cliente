@@ -25,6 +25,8 @@ Hace esto:
      todas o solo Windows, Mac o Android.
   7. Borra los flujos de pruebas de RustDesk que se disparan con cada cambio.
   8. Hace que git suba los íconos de marca/ (RustDesk ignora todos los .png).
+  9. Firma la app de Mac de forma básica (ad-hoc) antes de armar el .dmg. Sin
+     eso, macOS dice que la app «está dañada»; con eso solo pide «Abrir igualmente».
 """
 import json
 import re
@@ -172,6 +174,32 @@ def condicionar_trabajo(texto, trabajo, plataforma):
     return "".join(lineas)
 
 
+def firmar_mac_adhoc(texto, nombre):
+    """En el paso «create unsigned dmg», firma la app (ad-hoc) justo antes de crear el .dmg."""
+    marca_linea = "# PuntoDesk: firma ad-hoc"
+    if marca_linea in texto:
+        return texto
+    lineas = texto.splitlines(keepends=True)
+    try:
+        i = next(k for k, l in enumerate(lineas) if l.rstrip("\n") == "      - name: create unsigned dmg")
+    except StopIteration:
+        fallar("No encontré el paso «create unsigned dmg» de Mac; RustDesk cambió el flujo.")
+    j = i + 1
+    while j < len(lineas) and not lineas[j].lstrip().startswith("create-dmg "):
+        if re.match(r"^      - ", lineas[j]):
+            fallar("El paso «create unsigned dmg» ya no llama a create-dmg; revisa el script.")
+        j += 1
+    sangria = lineas[j][: len(lineas[j]) - len(lineas[j].lstrip())]
+    app = f"./flutter/build/macos/Build/Products/Release/{nombre}.app"
+    lineas[j:j] = [
+        f"{sangria}{marca_linea} (sin certificado de Apple; evita el aviso «está dañada»)\n",
+        f'{sangria}xattr -cr "{app}"\n',
+        f'{sangria}codesign --force --deep --sign - "{app}"\n',
+        f'{sangria}codesign --verify --deep --verbose=2 "{app}"\n',
+    ]
+    return "".join(lineas)
+
+
 def apagar_paso(texto, nombre):
     """Pone `if: false` a cada paso con ese nombre."""
     lineas = texto.splitlines(keepends=True)
@@ -224,6 +252,7 @@ def main():
     texto = re.sub(r"\b[a-z0-9]+\*-\$\{\{ matrix\.job\.arch \}\}\.dmg", f"{archivo}*-${{{{ matrix.job.arch }}}}.dmg", texto)
     # Sin el secreto SIGN_BASE_URL, la firma de RustDesk falla; '-2' la salta.
     texto = texto.replace('SIGN_BASE_URL: "${{ secrets.SIGN_BASE_URL }}"', "SIGN_BASE_URL: \"${{ secrets.SIGN_BASE_URL || '-2' }}\"")
+    texto = firmar_mac_adhoc(texto, nombre)
     for t in TRABAJOS_APAGADOS:
         texto = apagar_trabajo(texto, t)
     for p in PASOS_APAGADOS:
