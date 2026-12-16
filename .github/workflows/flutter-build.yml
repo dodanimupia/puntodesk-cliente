@@ -12,6 +12,9 @@ on:
       publish-update-metadata:
         type: boolean
         default: false
+      plataformas:
+        type: string
+        default: "todas"
 
 # NOTE: F-Droid builder script 'flutter/build_fdroid.sh' reads environment
 # variables from this workflow!
@@ -169,6 +172,7 @@ jobs:
       use-cache: ${{ !inputs.upload-artifact }}
 
   build-RustDeskTempTopMostWindow:
+    if: ${{ (inputs.plataformas == 'todas' || inputs.plataformas == 'windows') }}
     needs: [validate-update-metadata-keys]
     uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
     strategy:
@@ -191,6 +195,7 @@ jobs:
       target_version: Windows10
 
   build-for-windows-flutter:
+    if: ${{ (inputs.plataformas == 'todas' || inputs.plataformas == 'windows') }}
     name: ${{ matrix.job.target }}
     needs: [build-RustDeskTempTopMostWindow, generate-bridge]
     runs-on: ${{ matrix.job.os }}
@@ -1019,6 +1024,7 @@ jobs:
 
 
   build-for-macOS:
+    if: ${{ (inputs.plataformas == 'todas' || inputs.plataformas == 'mac') }}
     name: ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
     needs: [generate-bridge]
@@ -1558,6 +1564,7 @@ jobs:
           files: puntodesk-${{ env.VERSION }}-unsigned.tar.gz
 
   build-rustdesk-android:
+    if: ${{ (inputs.plataformas == 'todas' || inputs.plataformas == 'android') }}
     needs: [generate-bridge]
     name: build rustdesk android apk ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
@@ -1890,7 +1897,7 @@ jobs:
   build-rustdesk-android-universal:
     needs: [build-rustdesk-android]
     name: build rustdesk android universal apk
-    if: ${{ inputs.upload-artifact }}
+    if: ${{ (inputs.upload-artifact) && (inputs.plataformas == 'todas' || inputs.plataformas == 'android') }}
     runs-on: ubuntu-24.04
     env:
       reltype: release

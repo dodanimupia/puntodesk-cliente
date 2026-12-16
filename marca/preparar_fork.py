@@ -20,7 +20,9 @@ Hace esto:
      tiene). Si algún día pones tu propio servicio, crea el secreto
      SIGN_BASE_URL en GitHub y se usará ese.
   6. Quita la compilación automática de cada noche (solo correrá cuando tú
-     la lances) y da permiso para publicar los instaladores en Releases.
+     la lances), da permiso para publicar los instaladores en Releases y
+     agrega la opción «plataformas» al botón Run workflow para compilar
+     todas o solo Windows, Mac o Android.
   7. Borra los flujos de pruebas de RustDesk que se disparan con cada cambio.
 """
 import json
@@ -54,6 +56,14 @@ PASOS_APAGADOS = [
     "Build pre-built MSI template",
     "Upload unsigned msi template",
 ]
+# Trabajos que se compilan según la opción «plataformas» del botón Run workflow
+POR_PLATAFORMA = {
+    "build-RustDeskTempTopMostWindow": "windows",
+    "build-for-windows-flutter": "windows",
+    "build-for-macOS": "mac",
+    "build-rustdesk-android": "android",
+    "build-rustdesk-android-universal": "android",
+}
 FLUJOS_QUITAR = [
     "ci.yml",
     "flutter-ci.yml",
@@ -138,6 +148,29 @@ def apagar_trabajo(texto, trabajo):
     return "".join(lineas)
 
 
+def condicionar_trabajo(texto, trabajo, plataforma):
+    """Hace que el trabajo corra solo si se pidió «todas» o esa plataforma."""
+    cond = f"(inputs.plataformas == 'todas' || inputs.plataformas == '{plataforma}')"
+    lineas = texto.splitlines(keepends=True)
+    try:
+        i = next(k for k, l in enumerate(lineas) if l.rstrip("\n") == f"  {trabajo}:")
+    except StopIteration:
+        fallar(f"No existe el trabajo {trabajo}; RustDesk cambió el flujo.")
+    k = i + 1
+    while k < len(lineas) and not re.match(r"^    steps:|^    uses:|^  \S", lineas[k]):
+        m = re.match(r"^    if: (.*)$", lineas[k].rstrip("\n"))
+        if m:
+            actual = m.group(1).strip()
+            if "inputs.plataformas" in actual:
+                return texto
+            interior = actual[3:-2].strip() if actual.startswith("${{") else actual
+            lineas[k] = f"    if: ${{{{ ({interior}) && {cond} }}}}\n"
+            return "".join(lineas)
+        k += 1
+    lineas.insert(i + 1, f"    if: ${{{{ {cond} }}}}\n")
+    return "".join(lineas)
+
+
 def apagar_paso(texto, nombre):
     """Pone `if: false` a cada paso con ese nombre."""
     lineas = texto.splitlines(keepends=True)
@@ -194,6 +227,15 @@ def main():
         texto = apagar_trabajo(texto, t)
     for p in PASOS_APAGADOS:
         texto = apagar_paso(texto, p)
+    if "      plataformas:" not in texto:
+        texto = texto.replace(
+            "      publish-update-metadata:\n        type: boolean\n        default: false\n",
+            "      publish-update-metadata:\n        type: boolean\n        default: false\n"
+            "      plataformas:\n        type: string\n        default: \"todas\"\n", 1)
+        if "      plataformas:" not in texto:
+            fallar("No pude agregar la entrada «plataformas» al flujo.")
+    for t, plat in POR_PLATAFORMA.items():
+        texto = condicionar_trabajo(texto, t, plat)
     FLUJO.write_text(texto, encoding="utf-8")
     print(f"[preparar] {FLUJO.relative_to(RAIZ)}: {insertados} paso(s) de marca, {nombre}.app, "
           f"instaladores {archivo}-*, solo Windows/Mac/Android")
@@ -203,6 +245,19 @@ def main():
         n = re.sub(r"\n  schedule:\n(    .*\n)+", "\n", n)
         if "permissions:" not in n:
             n = n.replace("  run-flutter-nightly-build:\n", "  run-flutter-nightly-build:\n    permissions:\n      contents: write\n", 1)
+        if "plataformas" not in n:
+            n = n.replace(
+                "  workflow_dispatch:\n",
+                "  workflow_dispatch:\n"
+                "    inputs:\n"
+                "      plataformas:\n"
+                "        description: Qué compilar\n"
+                "        type: choice\n"
+                "        default: todas\n"
+                "        options: [todas, windows, mac, android]\n", 1)
+            n = n.replace('      upload-tag: "nightly"\n', '      upload-tag: "nightly"\n      plataformas: ${{ inputs.plataformas || \'todas\' }}\n', 1)
+            if "plataformas: ${{" not in n:
+                fallar("No pude pasar «plataformas» desde flutter-nightly.yml.")
         NOCTURNO.write_text(n, encoding="utf-8")
         print(f"[preparar] {NOCTURNO.relative_to(RAIZ)}: sin compilación automática, con permiso para publicar")
 

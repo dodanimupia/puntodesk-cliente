@@ -73,7 +73,8 @@ def reemplazar(ruta_rel, patron, nuevo, aplicado=None, veces=None, regex=True):
     ruta = RAIZ / ruta_rel
     if not ruta.exists():
         fallar(f"No existe {ruta_rel}. ¿Estás en la raíz del fork con los submódulos descargados?")
-    texto = ruta.read_text(encoding="utf-8")
+    with ruta.open(encoding="utf-8", newline="") as f:  # respeta los saltos de línea del archivo (Windows usa CRLF)
+        texto = f.read()
     if regex:
         nuevo_texto, n = re.subn(patron, lambda _m: nuevo, texto)
     else:
@@ -86,7 +87,8 @@ def reemplazar(ruta_rel, patron, nuevo, aplicado=None, veces=None, regex=True):
                f"ajusta el script en esa línea.")
     if veces is not None and n != veces:
         fallar(f"En {ruta_rel} esperaba {veces} coincidencia(s) de {patron!r} y hubo {n}.")
-    ruta.write_text(nuevo_texto, encoding="utf-8")
+    with ruta.open("w", encoding="utf-8", newline="") as f:
+        f.write(nuevo_texto)
     print(f"  ✓ {ruta_rel} ({n})")
 
 
@@ -299,6 +301,12 @@ def aplicar_iconos(c):
 
 
 def main():
+    # La consola de Windows en GitHub usa cp1252 y no puede imprimir ✓; se fuerza UTF-8.
+    for flujo in (sys.stdout, sys.stderr):
+        try:
+            flujo.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
     c = leer_config()
     if "--revisar" in sys.argv:
         cargar_imagen(c.get("icono", "icono.png"), 512)
