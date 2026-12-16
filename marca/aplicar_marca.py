@@ -140,6 +140,12 @@ def aplicar_textos(c):
                aplicado=f'description = {rust_str(c["descripcion"])}')
 
     print("Windows")
+    # Datos del archivo .exe (Propiedades > Detalles y el aviso de Windows): app y empaquetador del instalador
+    for toml in ("Cargo.toml", "libs/portable/Cargo.toml"):
+        reemplazar(toml, r'(?m)^LegalCopyright = ".*"$', f'LegalCopyright = "{copyright_}"')
+        reemplazar(toml, r'(?m)^ProductName = ".*"$', f'ProductName = "{nombre}"')
+        reemplazar(toml, r'(?m)^FileDescription = ".*"$', f'FileDescription = "{c["descripcion"]}"')
+    reemplazar("libs/portable/Cargo.toml", r'(?m)^description = ".*"$', f'description = "{c["descripcion"]}"')
     rc = "flutter/windows/runner/Runner.rc"
     reemplazar(rc, r'VALUE "CompanyName", "[^"]*"', f'VALUE "CompanyName", "{c["empresa"]}"')
     reemplazar(rc, r'VALUE "FileDescription", "[^"]*"', f'VALUE "FileDescription", "{c["descripcion"]}"')
