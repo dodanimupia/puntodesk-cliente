@@ -1,0 +1,55 @@
+name: PuntoDesk para clientes (con clave de soporte)
+
+# Compila PuntoDesk con la clave de soporte (secreto PUNTODESK_CLAVE).
+# Los instaladores quedan en el borrador privado «clientes» de Releases:
+# solo lo ve quien administra este repositorio. No lo publiques.
+
+on:
+  workflow_dispatch:
+    inputs:
+      plataformas:
+        description: Qué compilar
+        type: choice
+        default: todas
+        options: [todas, windows, mac, android]
+
+jobs:
+  preparar-borrador:
+    name: Preparar el borrador privado
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Revisar el secreto y crear el borrador «clientes»
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TIENE_CLAVE: ${{ secrets.PUNTODESK_CLAVE != '' }}
+        run: |
+          if [ "$TIENE_CLAVE" != "true" ]; then
+            echo "::error::Falta el secreto PUNTODESK_CLAVE (Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+          estado=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq '[.[] | select(.tag_name == "clientes") | .draft | tostring][0] // "no"')
+          if [ "$estado" = "true" ]; then
+            echo "El borrador «clientes» ya existe."
+          elif [ "$estado" = "false" ]; then
+            echo "::error::La versión «clientes» está publicada y cualquiera puede bajarla. Vuélvela borrador o bórrala antes de compilar."
+            exit 1
+          else
+            gh api -X POST "repos/$GH_REPO/releases" -f tag_name=clientes -f target_commitish="$GITHUB_SHA" \
+              -f name="PuntoDesk para clientes (privado)" -F draft=true -F prerelease=true \
+              -f body="Instaladores con la clave de soporte. Es un borrador: solo lo ve quien administra el repositorio. No lo publiques." > /dev/null
+            echo "Borrador «clientes» creado."
+          fi
+
+  compilar:
+    needs: [preparar-borrador]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/flutter-build.yml
+    secrets: inherit
+    with:
+      upload-artifact: true
+      upload-tag: "clientes"
+      plataformas: ${{ inputs.plataformas || 'todas' }}

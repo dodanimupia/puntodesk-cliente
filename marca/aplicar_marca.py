@@ -11,6 +11,13 @@ Cambia: nombre de la app, servidor/clave/API fijos (el usuario no puede
 cambiarlos), identificadores de paquete de Android/iOS/Mac, colores de la
 interfaz, íconos y logo.
 
+Clave de soporte (solo en la versión «para clientes»): si GitHub pasa
+PUNTODESK_VARIANTE=clientes y el secreto PUNTODESK_CLAVE, cada equipo con
+esa versión acepta esa clave aunque nadie esté frente a la computadora.
+La clave nunca se escribe en el código ni en el repositorio: el programa
+solo lleva su huella (hash con sal). Si en un equipo alguien pone su propia
+clave fija (Ajustes → Seguridad), esa reemplaza a la de soporte.
+
 Si "servidor" está vacío en marca.json, la app usa los servidores públicos
 de RustDesk (solo para pruebas: quien controla debe iniciar sesión con
 Google o GitHub). Si RustDesk cambia algún archivo y un reemplazo
@@ -18,6 +25,8 @@ ya no encuentra lo que busca, el script se detiene y te dice cuál.
 
 Este archivo va en el fork público del cliente (licencia AGPL-3.0).
 """
+import base64
+import hashlib
 import json
 import os
 import re
@@ -368,6 +377,33 @@ def aplicar_diseno(c):
                aplicado='("hide-powered-by-me".to_owned(), "Y".to_owned())')
 
 
+def aplicar_clave_soporte():
+    """Clave de soporte de la versión para clientes (ver la explicación arriba)."""
+    variante = os.environ.get("PUNTODESK_VARIANTE", "").strip()
+    clave = os.environ.get("PUNTODESK_CLAVE", "")
+    if variante != "clientes":
+        print("[marca] Versión pública: sin clave de soporte.")
+        return
+    if not clave:
+        fallar("La versión para clientes necesita el secreto PUNTODESK_CLAVE en GitHub "
+               "(repositorio → Settings → Secrets and variables → Actions).")
+    if len(clave) < 12:
+        fallar("La clave de soporte (secreto PUNTODESK_CLAVE) debe tener al menos 12 caracteres.")
+    # Mismo formato que la «contraseña preestablecida» de RustDesk (HARD_SETTINGS):
+    # "00" + base64(sha256(clave + sal)), con la sal aparte. La sal sale de la misma
+    # clave para que todas las compilaciones tengan la misma huella (así «Recordar
+    # contraseña» sigue sirviendo cuando un cliente se actualiza).
+    sal = hashlib.sha256(("puntodesk-sal:" + clave).encode("utf-8")).hexdigest()[:32]
+    huella = "00" + base64.b64encode(hashlib.sha256(clave.encode("utf-8") + sal.encode("utf-8")).digest()).decode("ascii")
+    reemplazar("libs/hbb_common/src/config.rs",
+               r"pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = Default::default\(\);",
+               "pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from(["
+               f"(\"password\".to_owned(), {rust_str(huella)}.to_owned()), "
+               f"(\"salt\".to_owned(), {rust_str(sal)}.to_owned())]));",
+               aplicado='("salt".to_owned(), ')
+    print("[marca] Versión para clientes: clave de soporte puesta (solo su huella).")
+
+
 def main():
     # La consola de Windows en GitHub usa cp1252 y no puede imprimir ✓; se fuerza UTF-8.
     for flujo in (sys.stdout, sys.stderr):
@@ -384,6 +420,7 @@ def main():
     aplicar_textos(c)
     aplicar_iconos(c)
     aplicar_diseno(c)
+    aplicar_clave_soporte()
     print("\n[marca] Listo.")
 
 

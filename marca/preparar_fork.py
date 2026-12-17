@@ -27,6 +27,11 @@ Hace esto:
   8. Hace que git suba los íconos de marca/ (RustDesk ignora todos los .png).
   9. Firma la app de Mac de forma básica (ad-hoc) antes de armar el .dmg. Sin
      eso, macOS dice que la app «está dañada»; con eso solo pide «Abrir igualmente».
+ 10. Versión para clientes: agrega el flujo «PuntoDesk para clientes», que
+     compila con la clave de soporte (secreto PUNTODESK_CLAVE) y deja los
+     instaladores en el borrador privado «clientes» de Releases. En esa
+     versión no se suben «Artifacts» de Actions (en un repositorio público
+     cualquiera con cuenta de GitHub puede bajarlos).
 """
 import json
 import re
@@ -37,7 +42,19 @@ RAIZ = Path.cwd()
 FLUJOS = RAIZ / ".github/workflows"
 FLUJO = FLUJOS / "flutter-build.yml"
 NOCTURNO = FLUJOS / "flutter-nightly.yml"
+CLIENTES_FLUJO = FLUJOS / "puntodesk-clientes.yml"
 TITULO = "Aplicar marca propia"
+NO_CLIENTES = "inputs.upload-tag != 'clientes'"
+# Pasos que suben a «Artifacts» de Actions lo ya compilado: en la versión para
+# clientes no se suben, porque el programa lleva la huella de la clave de soporte.
+PASOS_SIN_ARTEFACTO_CLIENTES = [
+    "Upload unsigned",
+    "Upload unsigned macOS app",
+    "Upload Rustdesk library to Artifacts",
+    "Upload Artifacts",
+]
+# El APK universal necesita esos Artifacts; la versión para clientes no lo arma.
+TRABAJOS_SIN_CLIENTES = ["build-rustdesk-android-universal"]
 
 TRABAJOS_APAGADOS = [
     "generate-sbom",
@@ -88,12 +105,157 @@ def paso(indent):
     return (
         f"{i}- name: {TITULO}\n"
         f"{i}  shell: bash\n"
+        + env_marca(i) +
         f"{i}  run: |\n"
         f'{i}    PY="$(command -v python3 || command -v python)"\n'
         f'{i}    "$PY" -m pip install --quiet pillow || "$PY" -m pip install --quiet --break-system-packages pillow\n'
         f'{i}    "$PY" marca/aplicar_marca.py\n'
         "\n"
     )
+
+
+def env_marca(i):
+    return (
+        f"{i}  env:\n"
+        f"{i}    PUNTODESK_VARIANTE: ${{{{ inputs.upload-tag }}}}\n"
+        f"{i}    PUNTODESK_CLAVE: ${{{{ inputs.upload-tag == 'clientes' && secrets.PUNTODESK_CLAVE || '' }}}}\n"
+    )
+
+
+def env_pasos_marca(texto):
+    """A los pasos de marca que ya existían, les pasa la variante y la clave de soporte."""
+    patron = re.compile(r"^( *)- name: " + re.escape(TITULO) + r"\n\1  shell: bash\n(?!\1  env:)", re.M)
+    return patron.subn(lambda m: f"{m.group(1)}- name: {TITULO}\n{m.group(1)}  shell: bash\n" + env_marca(m.group(1)), texto)
+
+
+def borrador_para_clientes(texto):
+    """En la versión para clientes, cada «Publish …» sube al borrador privado, no a una versión pública."""
+    lineas = texto.splitlines(keepends=True)
+    salida = []
+    n = 0
+    for k, l in enumerate(lineas):
+        salida.append(l)
+        m = re.match(r"^( +)prerelease: true$", l.rstrip("\n"))
+        if not m:
+            continue
+        siguiente = lineas[k + 1] if k + 1 < len(lineas) else ""
+        if siguiente.startswith(f"{m.group(1)}draft:"):
+            continue
+        salida.append(f"{m.group(1)}draft: ${{{{ inputs.upload-tag == 'clientes' }}}}\n")
+        n += 1
+    return "".join(salida), n
+
+
+def _con_condicion(actual, extra):
+    interior = actual[3:-2].strip() if actual.startswith("${{") else actual
+    return f"${{{{ ({interior}) && {extra} }}}}"
+
+
+def paso_sin_clientes(texto, nombre):
+    """Agrega «y no es la versión para clientes» a la condición de cada paso con ese nombre."""
+    lineas = texto.splitlines(keepends=True)
+    k = 0
+    encontrados = 0
+    while k < len(lineas):
+        m = re.match(r"^( +)- name: (.*)$", lineas[k].rstrip("\n"))
+        if not m or m.group(2).strip() != nombre:
+            k += 1
+            continue
+        encontrados += 1
+        ind = m.group(1) + "  "
+        j = k + 1
+        hecho = False
+        while j < len(lineas) and (lineas[j].strip() == "" or lineas[j].startswith(ind)):
+            c = re.match(rf"^{ind}if: (.*)$", lineas[j].rstrip("\n"))
+            if c:
+                if NO_CLIENTES not in c.group(1):
+                    lineas[j] = f"{ind}if: {_con_condicion(c.group(1).strip(), NO_CLIENTES)}\n"
+                hecho = True
+                break
+            j += 1
+        if not hecho:
+            lineas.insert(k + 1, f"{ind}if: ${{{{ {NO_CLIENTES} }}}}\n")
+        k += 1
+    if encontrados == 0:
+        print(f"[preparar] aviso: no encontré el paso «{nombre}»; sigo.")
+    return "".join(lineas)
+
+
+def trabajo_sin_clientes(texto, trabajo):
+    lineas = texto.splitlines(keepends=True)
+    try:
+        i = next(k for k, l in enumerate(lineas) if l.rstrip("\n") == f"  {trabajo}:")
+    except StopIteration:
+        print(f"[preparar] aviso: no existe el trabajo {trabajo}; sigo.")
+        return texto
+    k = i + 1
+    while k < len(lineas) and not re.match(r"^    steps:|^    uses:|^  \S", lineas[k]):
+        m = re.match(r"^    if: (.*)$", lineas[k].rstrip("\n"))
+        if m:
+            if NO_CLIENTES not in m.group(1):
+                lineas[k] = f"    if: {_con_condicion(m.group(1).strip(), NO_CLIENTES)}\n"
+            return "".join(lineas)
+        k += 1
+    lineas.insert(i + 1, f"    if: ${{{{ {NO_CLIENTES} }}}}\n")
+    return "".join(lineas)
+
+
+FLUJO_CLIENTES = """name: PuntoDesk para clientes (con clave de soporte)
+
+# Compila PuntoDesk con la clave de soporte (secreto PUNTODESK_CLAVE).
+# Los instaladores quedan en el borrador privado «clientes» de Releases:
+# solo lo ve quien administra este repositorio. No lo publiques.
+
+on:
+  workflow_dispatch:
+    inputs:
+      plataformas:
+        description: Qué compilar
+        type: choice
+        default: todas
+        options: [todas, windows, mac, android]
+
+jobs:
+  preparar-borrador:
+    name: Preparar el borrador privado
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Revisar el secreto y crear el borrador «clientes»
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TIENE_CLAVE: ${{ secrets.PUNTODESK_CLAVE != '' }}
+        run: |
+          if [ "$TIENE_CLAVE" != "true" ]; then
+            echo "::error::Falta el secreto PUNTODESK_CLAVE (Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+          estado=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq '[.[] | select(.tag_name == "clientes") | .draft | tostring][0] // "no"')
+          if [ "$estado" = "true" ]; then
+            echo "El borrador «clientes» ya existe."
+          elif [ "$estado" = "false" ]; then
+            echo "::error::La versión «clientes» está publicada y cualquiera puede bajarla. Vuélvela borrador o bórrala antes de compilar."
+            exit 1
+          else
+            gh api -X POST "repos/$GH_REPO/releases" -f tag_name=clientes -f target_commitish="$GITHUB_SHA" \\
+              -f name="PuntoDesk para clientes (privado)" -F draft=true -F prerelease=true \\
+              -f body="Instaladores con la clave de soporte. Es un borrador: solo lo ve quien administra el repositorio. No lo publiques." > /dev/null
+            echo "Borrador «clientes» creado."
+          fi
+
+  compilar:
+    needs: [preparar-borrador]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/flutter-build.yml
+    secrets: inherit
+    with:
+      upload-artifact: true
+      upload-tag: "clientes"
+      plataformas: ${{ inputs.plataformas || 'todas' }}
+"""
 
 
 def insertar_pasos(texto):
@@ -266,7 +428,19 @@ def main():
             fallar("No pude agregar la entrada «plataformas» al flujo.")
     for t, plat in POR_PLATAFORMA.items():
         texto = condicionar_trabajo(texto, t, plat)
+    # Versión para clientes (clave de soporte)
+    texto, n_env = env_pasos_marca(texto)
+    texto, n_borrador = borrador_para_clientes(texto)
+    for p in PASOS_SIN_ARTEFACTO_CLIENTES:
+        texto = paso_sin_clientes(texto, p)
+    for t in TRABAJOS_SIN_CLIENTES:
+        texto = trabajo_sin_clientes(texto, t)
+    if "secrets.PUNTODESK_CLAVE" not in texto:
+        fallar("No pude pasar la clave de soporte al paso de marca.")
     FLUJO.write_text(texto, encoding="utf-8")
+    CLIENTES_FLUJO.write_text(FLUJO_CLIENTES, encoding="utf-8")
+    print(f"[preparar] versión para clientes: {n_env} paso(s) con la clave, {n_borrador} publicación(es) "
+          f"al borrador privado, {CLIENTES_FLUJO.relative_to(RAIZ)}")
     print(f"[preparar] {FLUJO.relative_to(RAIZ)}: {insertados} paso(s) de marca, {nombre}.app, "
           f"instaladores {archivo}-*, solo Windows/Mac/Android")
 
