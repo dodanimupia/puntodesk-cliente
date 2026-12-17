@@ -27,7 +27,11 @@ Hace esto:
   8. Hace que git suba los íconos de marca/ (RustDesk ignora todos los .png).
   9. Firma la app de Mac de forma básica (ad-hoc) antes de armar el .dmg. Sin
      eso, macOS dice que la app «está dañada»; con eso solo pide «Abrir igualmente».
- 10. Versión para clientes: agrega el flujo «PuntoDesk para clientes», que
+ 10. Windows: el programa dentro del instalador se llama como la marca
+     (PuntoDesk.exe y no rustdesk.exe). El instalador de RustDesk copia la
+     carpeta tal cual y después busca «<Marca>.exe»; con otro nombre sale
+     «Windows no puede encontrar el archivo …\\PuntoDesk.exe».
+ 11. Versión para clientes: agrega el flujo «PuntoDesk para clientes», que
      compila con la clave de soporte (secreto PUNTODESK_CLAVE) y deja los
      instaladores en el borrador privado «clientes» de Releases. En esa
      versión no se suben «Artifacts» de Actions (en un repositorio público
@@ -336,6 +340,25 @@ def condicionar_trabajo(texto, trabajo, plataforma):
     return "".join(lineas)
 
 
+def exe_windows_con_marca(texto, nombre):
+    """En «Build self-extracted executable», renombra rustdesk.exe a <Marca>.exe antes de empaquetar."""
+    aviso = "# PuntoDesk: el programa se llama como la marca"
+    patron = re.compile(
+        r"^( +)(?:" + re.escape(aviso) + r"[^\n]*\n\1mv \.\./\.\./rustdesk/[A-Za-z0-9-]+\.exe \.\./\.\./rustdesk/[A-Za-z0-9-]+\.exe\n\1)?"
+        r"python3 \./generate\.py -f \.\./\.\./rustdesk/ -o \. -e \.\./\.\./rustdesk/[A-Za-z0-9-]+\.exe$",
+        re.M,
+    )
+    def rep(m):
+        i = m.group(1)
+        return (f"{i}{aviso} (el instalador busca {nombre}.exe)\n"
+                f"{i}mv ../../rustdesk/rustdesk.exe ../../rustdesk/{nombre}.exe\n"
+                f"{i}python3 ./generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/{nombre}.exe")
+    texto, n = patron.subn(rep, texto)
+    if n != 1:
+        fallar(f"Esperaba 1 paso que empaqueta el .exe de Windows y encontré {n}; RustDesk cambió el flujo.")
+    return texto
+
+
 def firmar_mac_adhoc(texto, nombre):
     """En el paso «create unsigned dmg», firma la app (ad-hoc) justo antes de crear el .dmg."""
     marca_linea = "# PuntoDesk: firma ad-hoc"
@@ -415,6 +438,7 @@ def main():
     # Sin el secreto SIGN_BASE_URL, la firma de RustDesk falla; '-2' la salta.
     texto = texto.replace('SIGN_BASE_URL: "${{ secrets.SIGN_BASE_URL }}"', "SIGN_BASE_URL: \"${{ secrets.SIGN_BASE_URL || '-2' }}\"")
     texto = firmar_mac_adhoc(texto, nombre)
+    texto = exe_windows_con_marca(texto, nombre)
     for t in TRABAJOS_APAGADOS:
         texto = apagar_trabajo(texto, t)
     for p in PASOS_APAGADOS:

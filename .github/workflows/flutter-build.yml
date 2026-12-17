@@ -556,7 +556,9 @@ jobs:
           sed -i '/dpiAware/d' res/manifest.xml
           pushd ./libs/portable
           pip3 install -r requirements.txt
-          python3 ./generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/rustdesk.exe
+          # PuntoDesk: el programa se llama como la marca (el instalador busca PuntoDesk.exe)
+          mv ../../rustdesk/rustdesk.exe ../../rustdesk/PuntoDesk.exe
+          python3 ./generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/PuntoDesk.exe
           popd
           mkdir -p ./SignOutput
           mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/puntodesk-${{ env.VERSION }}-${{ matrix.job.arch }}.exe
